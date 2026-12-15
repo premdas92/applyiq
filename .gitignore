@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build output
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Generated Prisma client
+/apps/api/src/generated/prisma/
+
+# Test output and logs
+coverage/
+*.log
+
+/apps/api/.agents/skills/
