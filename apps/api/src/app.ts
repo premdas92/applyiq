@@ -129,49 +129,61 @@ const analyzeJobSchema = createJobSchema.extend({
 });
 
 app.post("/api/jobs/analyze", async (req, res, next) => {
-  const result = analyzeJobSchema.safeParse(req.body);
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  const result = createJobSchema.safeParse(req.body);
 
   if (!result.success) {
     res.status(400).json({ errors: result.error.issues });
     return;
   }
 
-  const { resumeVersionId, ...jobData } = result.data;
+  const jobData = result.data;
 
   try {
-    const resume = await prisma.resumeVersion.findUnique({
-      where: { id: resumeVersionId },
-      select: { id: true, text: true },
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        activeResumeVersion: {
+          select: { id: true, userId: true, text: true },
+        },
+      },
     });
 
-    if (!resume) {
-      res.status(404).json({ error: "Resume version not found" });
+    if (!user) {
+      res.status(404).json({ error: "Local test user not found." });
       return;
     }
 
-    // Fixed test data. The AI comparison will supply these values next.
-    // const testAnalysis = {
-    //   score: 75,
-    //   matchedSkills: ["React", "TypeScript"],
-    //   gaps: ["Node.js"],
-    // };
+    const resume = user.activeResumeVersion;
 
-    // Wait for a valid analysis before creating any database records.
+    // Check ownership before sending the selected resume to Ollama.
+    if (!resume || resume.userId !== userId) {
+      res.status(409).json({ error: "Activate a resume version first." });
+      return;
+    }
+
     const analysis = await analyzeMatch(resume.text, jobData.description);
 
-    // Prisma saves both records together. If either write fails, both roll back.
     const job = await prisma.jobDescription.create({
       data: {
         ...jobData,
         analyses: {
           create: {
             ...analysis,
+            // Record the exact version used, even if the selection changes later.
             resumeVersion: { connect: { id: resume.id } },
           },
         },
       },
       include: { analyses: true },
     });
+
     res.status(201).json(job);
   } catch (error) {
     next(error);
