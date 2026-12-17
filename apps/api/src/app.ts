@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import { prisma } from "./lib/prisma.js";
 import { z } from "zod";
+import test from "node:test";
 
 const app = express();
 
@@ -73,6 +74,82 @@ app.get("/api/jobs", async (_req, res, next) => {
     });
 
     res.status(200).json(jobs);
+  } catch (error) {
+    next(error);
+  }
+});
+
+const createResumeSchema = z.object({
+  label: z.string().trim().min(1),
+  text: z.string().trim().min(1),
+});
+
+app.post("/api/resume", async (req, res, next) => {
+  const result = createResumeSchema.safeParse(req.body);
+
+  if (!result.success) {
+    res.status(400).json({ errors: result.error.issues });
+    return;
+  }
+
+  try {
+    const resume = await prisma.resumeVersion.create({
+      data: result.data,
+      // Return the ID the analysis endpoint will use to load this version.
+      select: { id: true, label: true, createdAt: true },
+    });
+    res.status(201).json(resume);
+  } catch (error) {
+    next(error);
+  }
+});
+
+const analyzeJobSchema = createJobSchema.extend({
+  resumeVersionId: z.string().uuid(),
+});
+
+app.post("/api/jobs/analyze", async (req, res, next) => {
+  const result = analyzeJobSchema.safeParse(req.body);
+
+  if (!result.success) {
+    res.status(400).json({ errors: result.error.issues });
+    return;
+  }
+
+  const { resumeVersionId, ...jobData } = result.data;
+
+  try {
+    const resume = await prisma.resumeVersion.findUnique({
+      where: { id: resumeVersionId },
+      select: { id: true },
+    });
+
+    if (!resume) {
+      res.status(404).json({ error: "Resume version not found" });
+      return;
+    }
+
+    // Fixed test data. The AI comparison will supply these values next.
+    const testAnalysis = {
+      score: 75,
+      matchedSkills: ["React", "TypeScript"],
+      gaps: ["Node.js"],
+    };
+
+    // Prisma saves both records together. If either write fails, both roll back.
+    const job = await prisma.jobDescription.create({
+      data: {
+        ...jobData,
+        analyses: {
+          create: {
+            ...testAnalysis,
+            resumeVersion: { connect: { id: resume.id } },
+          },
+        },
+      },
+      include: { analyses: true },
+    });
+    res.status(201).json(job);
   } catch (error) {
     next(error);
   }

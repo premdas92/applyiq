@@ -26,4 +26,26 @@ model JobDescription {
   company     String?
   description String
   createdAt   DateTime @default(now())
+    analyses    JobAnalysis[] // All analyses for this job
+}
+
+model ResumeVersion {
+  id        String   @id @default(uuid())
+  label     String
+  text      String
+  createdAt DateTime @default(now())
+  analyses  JobAnalysis[] // All analyses that used this resume version
+}
+
+model JobAnalysis {
+  id              String         @id @default(uuid())
+  jobId           String
+  resumeVersionId String
+  score           Int
+  matchedSkills   String[]
+  gaps            String[]
+  createdAt       DateTime       @default(now())
+
+  job             JobDescription @relation(fields: [jobId], references: [id])
+  resumeVersion   ResumeVersion  @relation(fields: [resumeVersionId], references: [id])
 }
