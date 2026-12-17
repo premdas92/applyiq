@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { prisma } from "./lib/prisma.js";
 import { z } from "zod";
 import test from "node:test";
+import { analyzeMatch } from "./analyze-match.js";
 
 const app = express();
 
@@ -121,7 +122,7 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
   try {
     const resume = await prisma.resumeVersion.findUnique({
       where: { id: resumeVersionId },
-      select: { id: true },
+      select: { id: true, text: true },
     });
 
     if (!resume) {
@@ -130,11 +131,14 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
     }
 
     // Fixed test data. The AI comparison will supply these values next.
-    const testAnalysis = {
-      score: 75,
-      matchedSkills: ["React", "TypeScript"],
-      gaps: ["Node.js"],
-    };
+    // const testAnalysis = {
+    //   score: 75,
+    //   matchedSkills: ["React", "TypeScript"],
+    //   gaps: ["Node.js"],
+    // };
+
+     // Wait for a valid analysis before creating any database records.
+    const analysis = await analyzeMatch(resume.text, jobData.description);
 
     // Prisma saves both records together. If either write fails, both roll back.
     const job = await prisma.jobDescription.create({
@@ -142,7 +146,7 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
         ...jobData,
         analyses: {
           create: {
-            ...testAnalysis,
+            ...analysis,
             resumeVersion: { connect: { id: resume.id } },
           },
         },
