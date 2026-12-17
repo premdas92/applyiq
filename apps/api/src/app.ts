@@ -85,7 +85,7 @@ const createResumeSchema = z.object({
   text: z.string().trim().min(1),
 });
 
-app.post("/api/resume", async (req, res, next) => {
+app.post("/api/resumes", async (req, res, next) => {
   const result = createResumeSchema.safeParse(req.body);
 
   if (!result.success) {
@@ -100,6 +100,25 @@ app.post("/api/resume", async (req, res, next) => {
       select: { id: true, label: true, createdAt: true },
     });
     res.status(201).json(resume);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/resumes", async (_req, res, next) => {
+  try {
+    const resumes = await prisma.resumeVersion.findMany({
+      orderBy: { createdAt: "desc" },
+      // The dropdown needs the label and ID. Express loads the text
+      // from PostgreSQL when the user requests an analysis.
+      select: {
+        id: true,
+        label: true,
+        createdAt: true,
+      },
+    });
+
+    res.status(200).json(resumes);
   } catch (error) {
     next(error);
   }
