@@ -156,7 +156,7 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
     //   gaps: ["Node.js"],
     // };
 
-     // Wait for a valid analysis before creating any database records.
+    // Wait for a valid analysis before creating any database records.
     const analysis = await analyzeMatch(resume.text, jobData.description);
 
     // Prisma saves both records together. If either write fails, both roll back.
@@ -173,6 +173,45 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
       include: { analyses: true },
     });
     res.status(201).json(job);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put("/api/resumes/:id/activate", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.send(404);
+    return;
+  }
+
+  const resumeId = z.string().uuid().safeParse(req.params.id);
+
+  if (!resumeId.success) {
+    res.status(400).json({
+      error: "Inavlid resume version ID.",
+    });
+    return;
+  }
+  try {
+    // Update the user only if the selected resume belongs to that user.
+    const { count } = await prisma.user.updateMany({
+      where: {
+        id: userId,
+        resumeVersions: { some: { id: resumeId.data } },
+      },
+      data: { activeResumeVersionId: resumeId.data },
+    });
+
+    if (count === 0) {
+      res
+        .status(404)
+        .json({ error: "Resume version not found for this user." });
+      return;
+    }
+
+    res.status(200).json({ activeResumeVersionId: resumeId.data });
   } catch (error) {
     next(error);
   }
