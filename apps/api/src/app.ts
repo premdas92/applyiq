@@ -5,6 +5,8 @@ import { prisma } from "./lib/prisma.js";
 import { z } from "zod";
 import test from "node:test";
 import { analyzeMatch } from "./analyze-match.js";
+import multer from "multer";
+import { PDFParse } from "pdf-parse";
 
 const app = express();
 
@@ -62,14 +64,14 @@ app.post("/api/jobs", async (req, res, next) => {
 app.get("/api/jobs", async (_req, res, next) => {
   const userId = process.env.LOCAL_TEST_USER_ID;
 
-    if (process.env.NODE_ENV !== "development" || !userId) {
+  if (process.env.NODE_ENV !== "development" || !userId) {
     res.sendStatus(404);
     return;
   }
 
   try {
     const jobs = await prisma.jobDescription.findMany({
-       // Only list jobs that this profile can open.
+      // Only list jobs that this profile can open.
       where: {
         analyses: { some: { resumeVersion: { userId } } },
       },
@@ -172,6 +174,109 @@ app.post("/api/resumes", async (req, res, next) => {
   }
 });
 
+const receiveResumePdf = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 1,
+    fields: 0,
+  },
+}).single("resume");
+
+app.post("/api/resumes/upload", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      receiveResumePdf(req, res, (error: unknown) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+
+    const file = req.file;
+
+    if (!file) {
+      res.status(400).json({ error: "Upload one PDF in the resume field." });
+      return;
+    }
+
+    // Check the file bytes before passing the upload to the PDF parser.
+    if (file.buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+      res.status(415).json({ error: "Upload a valid PDF file." });
+      return;
+    }
+
+    let text: string;
+
+    try {
+      // Give the parser a copy and keep the original bytes for download.
+      const parser = new PDFParse({ data: new Uint8Array(file.buffer) });
+
+      try {
+        const result = await parser.getText();
+        text = result.pages
+          .map((page) => page.text.trim())
+          .join("\n\n")
+          .trim();
+      } finally {
+        await parser.destroy();
+      }
+    } catch {
+      res.status(422).json({ error: "Could not read this PDF." });
+      return;
+    }
+
+    if (!text) {
+      res.status(422).json({
+        error: "This PDF has no selectable text. Upload a text-based PDF.",
+      });
+      return;
+    }
+
+    const resume = await prisma.$transaction(async (tx) => {
+      const version = await tx.resumeVersion.create({
+        data: {
+          label: file.originalname,
+          text,
+          pdfData: new Uint8Array(file.buffer),
+          userId,
+        },
+        select: { id: true, label: true, createdAt: true },
+      });
+
+      await tx.user.update({
+        where: { id: userId },
+        data: { activeResumeVersionId: version.id },
+      });
+
+      return version;
+    });
+
+    res.status(201).json({
+      resume,
+      activeResumeVersionId: resume.id,
+    });
+  } catch (error) {
+    if (error instanceof multer.MulterError) {
+      if (error.code === "LIMIT_FILE_SIZE") {
+        res.status(413).json({ error: "The PDF must be 5 MiB or smaller." });
+        return;
+      }
+
+      res.status(400).json({ error: "Upload one PDF in the resume field." });
+      return;
+    }
+
+    next(error);
+  }
+});
+
 app.get("/api/resumes", async (_req, res, next) => {
   const userId = process.env.LOCAL_TEST_USER_ID;
 
@@ -199,8 +304,22 @@ app.get("/api/resumes", async (_req, res, next) => {
       return;
     }
 
+    // Fetch IDs only. The Profile list doesn't need the PDF bytes.
+    const pdfVersions = await prisma.resumeVersion.findMany({
+      where: {
+        userId,
+        pdfData: { not: null },
+      },
+      select: { id: true },
+    });
+
+    const pdfVersionIds = new Set(pdfVersions.map((version) => version.id));
+
     res.json({
-      resumes: user.resumeVersions,
+      resumes: user.resumeVersions.map((resume) => ({
+        ...resume,
+        hasPdf: pdfVersionIds.has(resume.id),
+      })),
       activeResumeVersionId: user.activeResumeVersionId,
     });
   } catch (error) {
@@ -242,6 +361,55 @@ app.put("/api/resumes/:id/activate", async (req, res, next) => {
     }
 
     res.status(200).json({ activeResumeVersionId: resumeId.data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/resumes/:id/pdf", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  const resumeId = z.string().uuid().safeParse(req.params.id);
+
+  if (!resumeId.success) {
+    res.status(400).json({ error: "Invalid resume version ID." });
+    return;
+  }
+
+  try {
+    // Check ownership before reading the original file.
+    const resume = await prisma.resumeVersion.findFirst({
+      where: { id: resumeId.data, userId },
+      select: { label: true, pdfData: true },
+    });
+
+    if (!resume?.pdfData) {
+      res.status(404).json({ error: "Original resume PDF not found." });
+      return;
+    }
+
+    // Let Express encode the uploaded filename for the response header.
+    res.attachment(resume.label);
+
+    if (req.query.download !== "1") {
+      const disposition = res.get("Content-Disposition");
+
+      if (disposition) {
+        res.set(
+          "Content-Disposition",
+          disposition.replace(/^attachment\b/i, "inline"),
+        );
+      }
+    }
+
+    res.set("Content-Type", "application/pdf");
+    res.set("Cache-Control", "private, no-store");
+    res.send(Buffer.from(resume.pdfData));
   } catch (error) {
     next(error);
   }

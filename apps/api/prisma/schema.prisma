@@ -41,6 +41,7 @@ model ResumeVersion {
   activeForUser User?         @relation("ActiveResumeVersion")
   createdAt     DateTime      @default(now())
   analyses      JobAnalysis[] // All analyses that used this resume version
+  pdfData       Bytes?
 }
 
 model JobAnalysis {

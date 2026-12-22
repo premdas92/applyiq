@@ -52,10 +52,7 @@ const points = {
   missing: 0,
 };
 
-export async function analyzeMatch(
-  resumeText: string,
-  jobDescription: string,
-) {
+export async function analyzeMatch(resumeText: string, jobDescription: string) {
   const response = await fetch("http://localhost:11434/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -83,6 +80,10 @@ export async function analyzeMatch(
             "Use missing when the resume provides no evidence for the requirement.",
             "For matched and partial, copy a short excerpt verbatim from the resume into evidence.",
             "For missing, return an empty evidence string.",
+            "Interpret obvious spelling mistakes, spacing differences, and capitalization differences in skill names and requirement wording when the context makes the intended meaning clear.",
+            "Keep the job requirement's meaning intact. In skill, use the standard name where it is unambiguous.",
+            "Keep distinct technologies separate. If a term could refer to multiple skills and the job description does not resolve it, do not guess or give match credit based on that term alone.",
+            "After interpreting the requirement, assess it against the resume as usual. Copy evidence verbatim from the original resume, including any typos.",
           ].join(" "),
         },
         {
@@ -99,9 +100,7 @@ export async function analyzeMatch(
 
   // Ollama puts the model's JSON inside message.content as a string.
   const result = ollamaResponseSchema.parse(await response.json());
-  const assessment = assessmentSchema.parse(
-    JSON.parse(result.message.content),
-  );
+  const assessment = assessmentSchema.parse(JSON.parse(result.message.content));
 
   const matchedSkills = new Set<string>();
   const gaps = new Set<string>();
