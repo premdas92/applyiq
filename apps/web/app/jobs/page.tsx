@@ -35,9 +35,7 @@ async function SavedJobsList() {
   } catch (error) {
     console.error("Could not load saved jobs:", error);
 
-    return (
-      <p role="alert">Could not load saved jobs. Refresh to try again.</p>
-    );
+    return <p role="alert">Could not load saved jobs. Refresh to try again.</p>;
   }
 
   if (jobs.length === 0) {
@@ -48,7 +46,10 @@ async function SavedJobsList() {
     <ul className="space-y-3">
       {jobs.map((job) => (
         <li key={job.id} className="rounded-md border bg-card p-4">
-          <h2 className="font-medium">{job.title}</h2>
+          {/* <h2 className="font-medium">{job.title}</h2> */}
+          <Link href={`/jobs/${job.id}`} className="text-primary underline">
+            {job.title}
+          </Link>
           {job.company && (
             <p className="text-sm text-muted-foreground">{job.company}</p>
           )}

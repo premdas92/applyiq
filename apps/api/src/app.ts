@@ -60,8 +60,19 @@ app.post("/api/jobs", async (req, res, next) => {
 });
 
 app.get("/api/jobs", async (_req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+    if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
   try {
     const jobs = await prisma.jobDescription.findMany({
+       // Only list jobs that this profile can open.
+      where: {
+        analyses: { some: { resumeVersion: { userId } } },
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 20,
       // The list only needs summary fields. We'll load the full description
@@ -75,6 +86,62 @@ app.get("/api/jobs", async (_req, res, next) => {
     });
 
     res.status(200).json(jobs);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/jobs/:id", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  const jobId = z.string().uuid().safeParse(req.params.id);
+
+  if (!jobId.success) {
+    res.status(400).json({ error: "Invalid job ID." });
+    return;
+  }
+
+  try {
+    const ownedAnalysis = { resumeVersion: { userId } };
+
+    const job = await prisma.jobDescription.findFirst({
+      where: {
+        id: jobId.data,
+        analyses: { some: ownedAnalysis },
+      },
+      select: {
+        id: true,
+        title: true,
+        company: true,
+        description: true,
+        analyses: {
+          where: ownedAnalysis,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: {
+            id: true,
+            score: true,
+            matchedSkills: true,
+            gaps: true,
+            createdAt: true,
+            resumeVersion: {
+              select: { id: true, label: true },
+            },
+          },
+        },
+      },
+    });
+    if (!job) {
+      res.status(404).json({
+        error: "Saved analysis not found",
+      });
+      return;
+    }
+    res.json(job);
   } catch (error) {
     next(error);
   }
@@ -106,26 +173,78 @@ app.post("/api/resumes", async (req, res, next) => {
 });
 
 app.get("/api/resumes", async (_req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
   try {
-    const resumes = await prisma.resumeVersion.findMany({
-      orderBy: { createdAt: "desc" },
-      // The dropdown needs the label and ID. Express loads the text
-      // from PostgreSQL when the user requests an analysis.
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
       select: {
-        id: true,
-        label: true,
-        createdAt: true,
+        activeResumeVersionId: true,
+        resumeVersions: {
+          orderBy: {
+            createdAt: "desc",
+          },
+          select: { id: true, label: true, createdAt: true },
+        },
       },
     });
 
-    res.status(200).json(resumes);
+    if (!user) {
+      res.status(404).json({ error: "Local test user not found" });
+      return;
+    }
+
+    res.json({
+      resumes: user.resumeVersions,
+      activeResumeVersionId: user.activeResumeVersionId,
+    });
   } catch (error) {
     next(error);
   }
 });
 
-const analyzeJobSchema = createJobSchema.extend({
-  resumeVersionId: z.string().uuid(),
+app.put("/api/resumes/:id/activate", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.send(404);
+    return;
+  }
+
+  const resumeId = z.string().uuid().safeParse(req.params.id);
+
+  if (!resumeId.success) {
+    res.status(400).json({
+      error: "Inavlid resume version ID.",
+    });
+    return;
+  }
+  try {
+    // Update the user only if the selected resume belongs to that user.
+    const { count } = await prisma.user.updateMany({
+      where: {
+        id: userId,
+        resumeVersions: { some: { id: resumeId.data } },
+      },
+      data: { activeResumeVersionId: resumeId.data },
+    });
+
+    if (count === 0) {
+      res
+        .status(404)
+        .json({ error: "Resume version not found for this user." });
+      return;
+    }
+
+    res.status(200).json({ activeResumeVersionId: resumeId.data });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post("/api/jobs/analyze", async (req, res, next) => {
@@ -185,45 +304,6 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
     });
 
     res.status(201).json(job);
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put("/api/resumes/:id/activate", async (req, res, next) => {
-  const userId = process.env.LOCAL_TEST_USER_ID;
-
-  if (process.env.NODE_ENV !== "development" || !userId) {
-    res.send(404);
-    return;
-  }
-
-  const resumeId = z.string().uuid().safeParse(req.params.id);
-
-  if (!resumeId.success) {
-    res.status(400).json({
-      error: "Inavlid resume version ID.",
-    });
-    return;
-  }
-  try {
-    // Update the user only if the selected resume belongs to that user.
-    const { count } = await prisma.user.updateMany({
-      where: {
-        id: userId,
-        resumeVersions: { some: { id: resumeId.data } },
-      },
-      data: { activeResumeVersionId: resumeId.data },
-    });
-
-    if (count === 0) {
-      res
-        .status(404)
-        .json({ error: "Resume version not found for this user." });
-      return;
-    }
-
-    res.status(200).json({ activeResumeVersionId: resumeId.data });
   } catch (error) {
     next(error);
   }
