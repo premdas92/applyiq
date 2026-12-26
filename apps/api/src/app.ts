@@ -4,7 +4,7 @@ import helmet from "helmet";
 import { prisma } from "./lib/prisma.js";
 import { z } from "zod";
 import test from "node:test";
-import { analyzeMatch } from "./analyze-match.js";
+import { analyzeMatch, generateCoverLetter } from "./analyze-match.js";
 import multer from "multer";
 import { PDFParse } from "pdf-parse";
 
@@ -245,6 +245,55 @@ app.get("/api/analyses/:id", async (req, res, next) => {
     }
 
     res.json(analysis);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/analyses/:id/cover-letter", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  const analysisId = z.string().uuid().safeParse(req.params.id);
+
+  if (!analysisId.success) {
+    res.status(400).json({ error: "Invalid analysis ID." });
+    return;
+  }
+
+  try {
+    const analysis = await prisma.jobAnalysis.findFirst({
+      where: {
+        id: analysisId.data,
+        resumeVersion: { userId },
+      },
+      select: {
+        job: {
+          select: { title: true, company: true, description: true },
+        },
+        resumeVersion: {
+          select: { text: true },
+        },
+      },
+    });
+
+    if (!analysis) {
+      res.status(404).json({ error: "Saved analysis not found." });
+      return;
+    }
+
+    const result = await generateCoverLetter({
+      jobTitle: analysis.job.title,
+      company: analysis.job.company,
+      jobDescription: analysis.job.description,
+      resumeText: analysis.resumeVersion.text,
+    });
+
+    res.status(200).json(result);
   } catch (error) {
     next(error);
   }
