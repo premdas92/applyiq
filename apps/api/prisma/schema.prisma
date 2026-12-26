@@ -48,11 +48,19 @@ model JobAnalysis {
   id              String   @id @default(uuid())
   jobId           String
   resumeVersionId String
-  score           Int
+  score           Int?
+  fit             JobFit?
+  fitReason       String?
   matchedSkills   String[]
   gaps            String[]
   createdAt       DateTime @default(now())
 
   job           JobDescription @relation(fields: [jobId], references: [id])
   resumeVersion ResumeVersion  @relation(fields: [resumeVersionId], references: [id])
+}
+
+enum JobFit{
+  STRONG
+  BORDERLINE
+  POOR
 }

@@ -149,6 +149,107 @@ app.get("/api/jobs/:id", async (req, res, next) => {
   }
 });
 
+app.get("/api/analyses", async (_req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  try {
+    const analyses = await prisma.jobAnalysis.findMany({
+      // Scope each analysis through the owner of the resume version used.
+      where: {
+        resumeVersion: { userId },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 20,
+      select: {
+        id: true,
+        score: true,
+        fit: true,
+        createdAt: true,
+        job: {
+          select: {
+            id: true,
+            title: true,
+            company: true,
+          },
+        },
+        resumeVersion: {
+          select: {
+            id: true,
+            label: true,
+          },
+        },
+      },
+    });
+
+    res.status(200).json(analyses);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/analyses/:id", async (req, res, next) => {
+  const userId = process.env.LOCAL_TEST_USER_ID;
+
+  if (process.env.NODE_ENV !== "development" || !userId) {
+    res.sendStatus(404);
+    return;
+  }
+
+  const analysisId = z.string().uuid().safeParse(req.params.id);
+
+  if (!analysisId.success) {
+    res.status(400).json({ error: "Invalid analysis ID." });
+    return;
+  }
+
+  try {
+    const analysis = await prisma.jobAnalysis.findFirst({
+      // Check ownership in the same query that reads the saved result.
+      where: {
+        id: analysisId.data,
+        resumeVersion: { userId },
+      },
+      select: {
+        id: true,
+        score: true,
+        fit: true,
+        fitReason: true,
+        matchedSkills: true,
+        gaps: true,
+        createdAt: true,
+        job: {
+          select: {
+            id: true,
+            title: true,
+            company: true,
+            description: true,
+          },
+        },
+        resumeVersion: {
+          select: {
+            id: true,
+            label: true,
+          },
+        },
+      },
+    });
+
+    if (!analysis) {
+      res.status(404).json({ error: "Saved analysis not found." });
+      return;
+    }
+
+    res.json(analysis);
+  } catch (error) {
+    next(error);
+  }
+});
+
 const createResumeSchema = z.object({
   label: z.string().trim().min(1),
   text: z.string().trim().min(1),
@@ -476,5 +577,7 @@ app.post("/api/jobs/analyze", async (req, res, next) => {
     next(error);
   }
 });
+
+
 
 export default app;
